@@ -8,6 +8,12 @@ const PORT = process.env.PORT || 3000;
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_URL =
   `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const SUPPORTED_ATTACHMENT_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
 
 const SYSTEM_PROMPTS = {
   study:
@@ -54,7 +60,7 @@ function sanitizeHistory(history) {
 }
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "15mb" }));
 
 app.get("/", (req, res) => {
   res.json({ status: "Mishie backend live" });
@@ -117,14 +123,26 @@ app.get("/api/test", async (req, res) => {
 });
 
 app.post("/api/chat", async (req, res) => {
-  const { message, mode, history } = req.body || {};
+  const { message, mode, history, attachment } = req.body || {};
+  const hasAttachment =
+    attachment !== null && typeof attachment === "object";
 
-  if (typeof message !== "string" || !message.trim()) {
+  if (!hasAttachment && (typeof message !== "string" || !message.trim())) {
     return res.status(400).json({ error: "message required" });
   }
 
   if (!Object.prototype.hasOwnProperty.call(SYSTEM_PROMPTS, mode)) {
     return res.status(400).json({ error: 'mode must be "bestie" or "study"' });
+  }
+
+  if (hasAttachment && !SUPPORTED_ATTACHMENT_TYPES.has(attachment.mimeType)) {
+    return res.status(400).json({ error: "Unsupported file type" });
+  }
+
+  if (hasAttachment) {
+    console.log(
+      `Gemini attachment: name=${attachment.name || "unnamed"}; mimeType=${attachment.mimeType}`,
+    );
   }
 
   if (!process.env.GEMINI_API_KEY) {
@@ -141,7 +159,26 @@ app.post("/api/chat", async (req, res) => {
     parts: [{ text: content }],
   }));
   const previous = contents[contents.length - 1];
-  if (previous?.role === "user") {
+  if (hasAttachment) {
+    const attachmentText =
+      typeof message === "string" && message.trim()
+        ? message.trim()
+        : "Look at this attachment and help me with it.";
+    if (previous?.role === "user") {
+      previous.parts = [
+        { text: attachmentText },
+        { inlineData: { mimeType: attachment.mimeType, data: attachment.data } },
+      ];
+    } else {
+      contents.push({
+        role: "user",
+        parts: [
+          { text: attachmentText },
+          { inlineData: { mimeType: attachment.mimeType, data: attachment.data } },
+        ],
+      });
+    }
+  } else if (previous?.role === "user") {
     previous.parts[0].text += `\n${message}`;
   } else {
     contents.push({ role: "user", parts: [{ text: message }] });
