@@ -60,6 +60,62 @@ app.get("/", (req, res) => {
   res.json({ status: "Mishie backend live" });
 });
 
+app.get("/api/test", async (req, res) => {
+  if (!process.env.GEMINI_API_KEY) {
+    const result = {
+      ok: false,
+      status: 500,
+      error: "GEMINI_API_KEY is not configured",
+    };
+    console.error(JSON.stringify(result));
+    return res.status(500).json(result);
+  }
+
+  try {
+    const response = await fetch(GEMINI_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": process.env.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [
+          { role: "user", parts: [{ text: "Say hi in one sentence" }] },
+        ],
+      }),
+    });
+
+    if (!response.ok) {
+      const result = {
+        ok: false,
+        status: response.status,
+        error: await response.text(),
+      };
+      console.error(JSON.stringify(result));
+      return res.status(500).json(result);
+    }
+
+    const data = await response.json();
+    const reply = data.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text || "")
+      .join("");
+
+    if (!reply) {
+      throw new Error("Gemini API returned no reply text");
+    }
+
+    return res.json({ ok: true, reply });
+  } catch (error) {
+    const result = {
+      ok: false,
+      status: 500,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    console.error(JSON.stringify(result));
+    return res.status(500).json(result);
+  }
+});
+
 app.post("/api/chat", async (req, res) => {
   const { message, mode, history } = req.body || {};
 
